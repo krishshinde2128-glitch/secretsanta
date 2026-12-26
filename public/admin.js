@@ -31,6 +31,7 @@ const statRevealed = document.getElementById('stat-revealed');
 const statPending = document.getElementById('stat-pending');
 const statRound = document.getElementById('stat-round');
 const statRandomizedAt = document.getElementById('stat-randomized-at');
+const storageBanner = document.getElementById('storage-banner');
 
 const namesForm = document.getElementById('names-form');
 const namesTextarea = document.getElementById('names-textarea');
@@ -117,6 +118,23 @@ function renderDashboard(status) {
   statRandomizedAt.textContent = status.randomizedAt
     ? formatTimestamp(status.randomizedAt)
     : 'Not shuffled yet';
+
+  if (storageBanner) {
+    if (status.storageMode === 'ephemeral') {
+      storageBanner.className = 'callout callout-warn';
+      storageBanner.textContent =
+        'Temporary storage mode on Vercel: Connect a free Upstash Redis database in Vercel → Storage and redeploy so family names, PINs, and matches stay saved permanently across all phones.';
+      storageBanner.hidden = false;
+    } else if (status.storageMode === 'redis') {
+      storageBanner.className = 'callout callout-success';
+      storageBanner.textContent =
+        '☁️ Cloud Storage Connected (Upstash Redis) — all family phones share this live database.';
+      storageBanner.hidden = false;
+    } else {
+      storageBanner.textContent = '';
+      storageBanner.hidden = true;
+    }
+  }
 
   openRandomizeBtn.disabled = status.stats.total < 2;
 

@@ -7,8 +7,15 @@ import { generateNonce, signToken, verifyPassword, verifyToken } from './crypto.
 import { createRateLimiter } from './rateLimit.js';
 import { createStore } from './store.js';
 
-const DEFAULT_DATA_PATH = fileURLToPath(new URL('../data/store.json', import.meta.url));
 const DEFAULT_PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
+const DEFAULT_INDEX_TEMPLATE = fileURLToPath(new URL('../views/index.html', import.meta.url));
+const DEFAULT_ADMIN_TEMPLATE = fileURLToPath(new URL('../views/admin.html', import.meta.url));
+
+function resolveDefaultDataPath() {
+  if (process.env.DATA_PATH) return process.env.DATA_PATH;
+  if (process.env.VERCEL) return '/tmp/secret-santa-store.json';
+  return fileURLToPath(new URL('../data/store.json', import.meta.url));
+}
 
 const MAX_BODY_BYTES = 64 * 1024;
 const PARTICIPANT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -141,6 +148,33 @@ function sendJson(res, status, data, extraHeaders = {}) {
 }
 
 function readJsonBody(req) {
+  // Handle Vercel/serverless pre-parsed req.body without waiting on stream events
+  if (req.body !== undefined) {
+    if (req.body === null) {
+      return Promise.resolve({});
+    }
+    if (typeof req.body === 'string' || Buffer.isBuffer(req.body)) {
+      const text = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : req.body;
+      if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
+        return Promise.reject(Object.assign(new Error('Request body is too large.'), { statusCode: 413 }));
+      }
+      if (!text.trim()) return Promise.resolve({});
+      try {
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return Promise.reject(Object.assign(new Error('JSON body must be an object.'), { statusCode: 400 }));
+        }
+        return Promise.resolve(parsed);
+      } catch {
+        return Promise.reject(Object.assign(new Error('Invalid JSON body.'), { statusCode: 400 }));
+      }
+    }
+    if (typeof req.body === 'object' && !Array.isArray(req.body)) {
+      return Promise.resolve(req.body);
+    }
+    return Promise.reject(Object.assign(new Error('JSON body must be an object.'), { statusCode: 400 }));
+  }
+
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -188,46 +222,55 @@ function checkSameOriginForMutation(req) {
   if (!origin) return true;
   try {
     const parsed = new URL(origin);
-    return parsed.host === req.headers.host;
+    const host = req.headers.host;
+    const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+      .split(',')[0]
+      .trim();
+    return parsed.host === host || (Boolean(forwardedHost) && parsed.host === forwardedHost);
   } catch {
     return false;
   }
 }
 
 export function createApp({
-  dataPath = process.env.DATA_PATH || DEFAULT_DATA_PATH,
+  dataPath = resolveDefaultDataPath(),
   adminPassword = process.env.ADMIN_PASSWORD || '2721',
   publicDir = DEFAULT_PUBLIC_DIR,
+  redisUrl,
+  redisToken,
+  isVercel,
 } = {}) {
-  const store = createStore(dataPath);
+  const store = createStore({ filePath: dataPath, redisUrl, redisToken, isVercel });
   const rateLimiter = createRateLimiter();
 
   const htmlTemplates = new Map([
-    ['/', fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')],
-    ['/admin', fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8')],
+    ['/', fs.readFileSync(DEFAULT_INDEX_TEMPLATE, 'utf8')],
+    ['/admin', fs.readFileSync(DEFAULT_ADMIN_TEMPLATE, 'utf8')],
   ]);
 
-  function getVerifiedParticipantSession(req) {
+  async function getVerifiedParticipantSession(req) {
     const token = readSessionCookie(req, 'ss_participant');
     if (!token) return null;
-    const payload = verifyToken(token, store.getSecret());
+    const secret = await store.getSecret();
+    const payload = verifyToken(token, secret);
     if (!payload || payload.role !== 'participant') return null;
 
-    const state = store.getState();
+    const state = await store.getState();
     if (payload.roundId !== state.roundId) return null;
 
-    const participant = store.findParticipant(payload.pid);
+    const participant = state.participants.find((p) => p.id === payload.pid) ?? null;
     if (!participant) return null;
     if (!participant.pinHash || !participant.pinSalt) return null;
     if ((payload.pinVersion ?? -1) !== (participant.pinVersion ?? 0)) return null;
 
-    return participant;
+    return { participant, roundId: state.roundId };
   }
 
-  function isAdminAuthenticated(req) {
+  async function isAdminAuthenticated(req) {
     const token = readSessionCookie(req, 'ss_admin');
     if (!token) return false;
-    const payload = verifyToken(token, store.getSecret());
+    const secret = await store.getSecret();
+    const payload = verifyToken(token, secret);
     return Boolean(payload && payload.role === 'admin');
   }
 
@@ -313,19 +356,20 @@ export function createApp({
 
     // Public endpoints
     if (method === 'GET' && pathname === '/api/participants') {
-      sendJson(res, 200, store.getPublicSnapshot());
+      sendJson(res, 200, await store.getPublicSnapshot());
       return;
     }
 
     if (method === 'GET' && pathname === '/api/me') {
-      const participant = getVerifiedParticipantSession(req);
-      if (!participant) {
+      const session = await getVerifiedParticipantSession(req);
+      if (!session) {
         sendJson(res, 200, { authenticated: false });
         return;
       }
+      const { participant, roundId } = session;
       sendJson(res, 200, {
         authenticated: true,
-        roundId: store.getState().roundId,
+        roundId,
         participant: {
           id: participant.id,
           name: participant.name,
@@ -343,12 +387,12 @@ export function createApp({
     }
 
     if (method === 'POST' && pathname === '/api/me/reveal') {
-      const participant = getVerifiedParticipantSession(req);
-      if (!participant) {
+      const session = await getVerifiedParticipantSession(req);
+      if (!session) {
         sendJson(res, 401, { error: 'Your session expired. Please unlock with your PIN again.' });
         return;
       }
-      const result = await store.revealForParticipant(participant.id);
+      const result = await store.revealForParticipant(session.participant.id);
       if (!result.ok) {
         sendJson(res, result.status || 400, { error: result.error });
         return;
@@ -387,6 +431,7 @@ export function createApp({
       }
 
       clearParticipantRateLimits(id);
+      const secret = await store.getSecret();
       const token = signToken(
         {
           role: 'participant',
@@ -395,7 +440,7 @@ export function createApp({
           roundId: result.roundId,
           exp: Date.now() + PARTICIPANT_TTL_MS,
         },
-        store.getSecret()
+        secret
       );
       setSessionCookie(res, req, 'ss_participant', token, PARTICIPANT_TTL_MS);
 
@@ -443,7 +488,7 @@ export function createApp({
         return;
       }
 
-      const result = store.verifyParticipantPin(id, pin);
+      const result = await store.verifyParticipantPin(id, pin);
       if (!result.ok) {
         if (result.reason === 'not_found') {
           sendJson(res, 404, { error: 'Participant not found.' });
@@ -478,6 +523,7 @@ export function createApp({
       }
 
       clearParticipantRateLimits(id);
+      const secret = await store.getSecret();
       const token = signToken(
         {
           role: 'participant',
@@ -486,7 +532,7 @@ export function createApp({
           roundId: result.roundId,
           exp: Date.now() + PARTICIPANT_TTL_MS,
         },
-        store.getSecret()
+        secret
       );
       setSessionCookie(res, req, 'ss_participant', token, PARTICIPANT_TTL_MS);
 
@@ -545,12 +591,13 @@ export function createApp({
       }
 
       rateLimiter.reset(key);
+      const secret = await store.getSecret();
       const token = signToken(
         {
           role: 'admin',
           exp: Date.now() + ADMIN_TTL_MS,
         },
-        store.getSecret()
+        secret
       );
       setSessionCookie(res, req, 'ss_admin', token, ADMIN_TTL_MS);
       sendJson(res, 200, { ok: true });
@@ -565,7 +612,7 @@ export function createApp({
 
     // Protected admin endpoints
     if (pathname.startsWith('/api/admin/')) {
-      if (!isAdminAuthenticated(req)) {
+      if (!(await isAdminAuthenticated(req))) {
         sendJson(res, 401, { error: 'Organizer login required.' });
         return;
       }
@@ -574,7 +621,7 @@ export function createApp({
         sendJson(
           res,
           200,
-          store.getAdminSnapshot((id) => rateLimiter.isBlocked(`participant:${id}`))
+          await store.getAdminSnapshot((id) => rateLimiter.isBlocked(`participant:${id}`))
         );
         return;
       }
@@ -607,7 +654,7 @@ export function createApp({
           reshuffled: result.reshuffled,
           duplicatesRemoved: result.duplicatesRemoved,
           count: result.count,
-          status: store.getAdminSnapshot((id) => rateLimiter.isBlocked(`participant:${id}`)),
+          status: await store.getAdminSnapshot((id) => rateLimiter.isBlocked(`participant:${id}`)),
         });
         return;
       }
@@ -624,7 +671,7 @@ export function createApp({
         sendJson(res, 200, {
           ok: true,
           name: result.name,
-          status: store.getAdminSnapshot((pid) => rateLimiter.isBlocked(`participant:${pid}`)),
+          status: await store.getAdminSnapshot((pid) => rateLimiter.isBlocked(`participant:${pid}`)),
         });
         return;
       }
@@ -645,7 +692,7 @@ export function createApp({
           roundId: result.roundId,
           randomizedAt: result.randomizedAt,
           resetPins: result.resetPins,
-          status: store.getAdminSnapshot((id) => rateLimiter.isBlocked(`participant:${id}`)),
+          status: await store.getAdminSnapshot((id) => rateLimiter.isBlocked(`participant:${id}`)),
         });
         return;
       }
@@ -654,19 +701,30 @@ export function createApp({
     sendJson(res, 404, { error: 'Not found.' });
   }
 
-  const server = http.createServer(async (req, res) => {
+  async function handleRequest(req, res) {
     setCommonSecurityHeaders(res);
 
     let url;
     try {
-      url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      const host =
+        String(req.headers['x-forwarded-host'] || '').split(',')[0].trim() ||
+        req.headers.host ||
+        'localhost';
+      url = new URL(req.url || '/', `http://${host}`);
     } catch {
       res.statusCode = 400;
       res.end('Bad Request');
       return;
     }
 
-    const pathname = url.pathname;
+    let pathname = url.pathname;
+    if (pathname === '/api/index') {
+      const rewritePath = url.searchParams.get('__path');
+      if (rewritePath && rewritePath.startsWith('/')) {
+        pathname = rewritePath;
+      }
+    }
+
     try {
       if (pathname.startsWith('/api/')) {
         await handleApi(req, res, pathname);
@@ -708,9 +766,11 @@ export function createApp({
         res.end();
       }
     }
-  });
+  }
 
-  return { server, store, rateLimiter };
+  const server = http.createServer(handleRequest);
+
+  return { server, handleRequest, store, rateLimiter };
 }
 
 function getLanAddresses() {

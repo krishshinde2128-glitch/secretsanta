@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "views/**"
+    }
+  },
+  "headers": [
+    {
+      "source": "/(styles\\.css|app\\.js|admin\\.js|ui-helpers\\.js|favicon\\.svg)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Cross-Origin-Resource-Policy", "value": "same-origin" }
+      ]
+    }
+  ],
+  "rewrites": [
+    { "source": "/", "destination": "/api/index?__path=/" },
+    { "source": "/admin", "destination": "/api/index?__path=/admin" },
+    { "source": "/admin/", "destination": "/api/index?__path=/admin" },
+    { "source": "/api/(.*)", "destination": "/api/index?__path=/api/$1" }
+  ]
+}

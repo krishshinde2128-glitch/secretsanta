@@ -45,7 +45,22 @@ The terminal will print both:
 
 ## Hosting Online
 
-You can deploy this anywhere that runs Node.js or Docker (Render, Railway, Fly.io, etc.):
+### Deploy on Vercel (Recommended)
+
+This app includes `api/index.js` and `vercel.json` ready for zero-config Vercel deployments.
+
+1. Import your GitHub repository into **Vercel** and deploy.
+2. **Connect free persistent storage (important!):**
+   - Open your project in Vercel → **Storage** → **Create Database** → choose **Upstash Redis** (free tier).
+   - Connect it to your project (this automatically sets `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`).
+   - **Redeploy** once so all family phones share the exact same permanent database.
+3. *(Optional)* Override `ADMIN_PASSWORD` in **Settings → Environment Variables** (defaults to `2721`).
+
+*(Without Redis connected, Vercel falls back to temporary `/tmp` storage and displays a reminder banner on `/admin`.)*
+
+### Docker / Render
+
+You can also deploy anywhere that runs Node.js or Docker (Render, Railway, Fly.io, etc.):
 - **Docker:** `docker build -t family-secret-santa . && docker run -p 3000:3000 -v $(pwd)/data:/app/data family-secret-santa`
 - **Render:** Included [`render.yaml`](./render.yaml) can be used directly (attach a persistent disk pointing to `DATA_PATH` if you want pairings to persist across restarts/redeploys).
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -309,4 +310,191 @@ test('full HTTP API, security headers, PIN lock, uniqueness, reset, and re-rando
   assert.equal(randResetPins.res.status, 200);
   assert.equal(randResetPins.json.status.stats.pinsSet, 0);
   assert.equal(randResetPins.json.status.stats.revealed, 0);
+  assert.equal(randResetPins.json.status.storageMode, 'file');
+});
+
+function createMockRes() {
+  const headers = new Map();
+  let body = '';
+  return {
+    statusCode: 200,
+    headersSent: false,
+    setHeader(k, v) {
+      headers.set(k.toLowerCase(), v);
+    },
+    getHeader(k) {
+      return headers.get(k.toLowerCase());
+    },
+    end(chunk = '') {
+      this.headersSent = true;
+      if (chunk) body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+    },
+    getBody() {
+      return body;
+    },
+  };
+}
+
+test('Vercel rewrite paths, pre-parsed req.body, x-forwarded-proto cookies, and x-forwarded-host work', async (t) => {
+  const { dir, dataPath } = createTempDataPath();
+  const { handleRequest } = createApp({ dataPath, adminPassword: '2721', isVercel: true });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1. HTML routes via Vercel rewrite __path
+  for (const route of ['/', '/admin']) {
+    const res = createMockRes();
+    await handleRequest(
+      {
+        url: `/api/index?__path=${encodeURIComponent(route)}`,
+        method: 'GET',
+        headers: {
+          host: 'internal.vercel.local',
+          'x-forwarded-host': 'secretsanta-eight-xi.vercel.app',
+          'x-forwarded-proto': 'https',
+        },
+      },
+      res
+    );
+    assert.equal(res.statusCode, 200);
+    assert.match(res.getHeader('content-security-policy'), /script-src 'nonce-/);
+    assert.ok(!res.getBody().includes('{{CSP_NONCE}}'));
+  }
+
+  // 2. Admin login with pre-parsed req.body, HTTPS forwarding, and forwarded host origin check
+  const loginRes = createMockRes();
+  await handleRequest(
+    {
+      url: '/api/index?__path=/api/admin/login',
+      method: 'POST',
+      headers: {
+        host: 'internal.vercel.local',
+        'x-forwarded-host': 'secretsanta-eight-xi.vercel.app',
+        'x-forwarded-proto': 'https',
+        origin: 'https://secretsanta-eight-xi.vercel.app',
+        'content-type': 'application/json',
+      },
+      body: { password: '2721' },
+    },
+    loginRes
+  );
+  assert.equal(loginRes.statusCode, 200);
+  const setCookies = loginRes.getHeader('set-cookie');
+  assert.ok(Array.isArray(setCookies) && setCookies.length === 1);
+  assert.match(setCookies[0], /^__Host-ss_admin=/);
+  assert.match(setCookies[0], /; Secure/);
+  assert.match(setCookies[0], /; HttpOnly/);
+
+  // 3. Ephemeral storageMode reported on admin status when Redis is not configured
+  const adminCookie = setCookies[0].split(';')[0];
+  const statusRes = createMockRes();
+  await handleRequest(
+    {
+      url: '/api/index?__path=/api/admin/status',
+      method: 'GET',
+      headers: {
+        host: 'internal.vercel.local',
+        'x-forwarded-host': 'secretsanta-eight-xi.vercel.app',
+        'x-forwarded-proto': 'https',
+        cookie: adminCookie,
+      },
+    },
+    statusRes
+  );
+  assert.equal(statusRes.statusCode, 200);
+  assert.equal(JSON.parse(statusRes.getBody()).storageMode, 'ephemeral');
+});
+
+test('Upstash Redis REST backend shares state across independent serverless instances', async (t) => {
+  const kv = new Map();
+  const mockRedis = http.createServer((req, res) => {
+    if (req.headers.authorization !== 'Bearer test-token') {
+      res.statusCode = 401;
+      res.end(JSON.stringify({ error: 'Unauthorized' }));
+      return;
+    }
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const cmd = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const op = String(cmd[0]).toUpperCase();
+      let result = null;
+      if (op === 'GET') {
+        result = kv.has(cmd[1]) ? kv.get(cmd[1]) : null;
+      } else if (op === 'SET') {
+        const key = cmd[1];
+        const value = cmd[2];
+        const hasNx = cmd.slice(3).some((arg) => String(arg).toUpperCase() === 'NX');
+        if (hasNx && kv.has(key)) {
+          result = null;
+        } else {
+          kv.set(key, value);
+          result = 'OK';
+        }
+      } else if (op === 'DEL') {
+        result = kv.delete(cmd[1]) ? 1 : 0;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ result }));
+    });
+  });
+
+  await new Promise((resolve) => mockRedis.listen(0, '127.0.0.1', resolve));
+  const redisUrl = `http://127.0.0.1:${mockRedis.address().port}`;
+  const redisToken = 'test-token';
+
+  const app1 = createApp({ redisUrl, redisToken, adminPassword: '2721' });
+  const app2 = createApp({ redisUrl, redisToken, adminPassword: '2721' });
+  await new Promise((resolve) => app1.server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => app2.server.listen(0, '127.0.0.1', resolve));
+  const url1 = `http://127.0.0.1:${app1.server.address().port}`;
+  const url2 = `http://127.0.0.1:${app2.server.address().port}`;
+
+  t.after(async () => {
+    await Promise.all([
+      new Promise((resolve) => app1.server.close(resolve)),
+      new Promise((resolve) => app2.server.close(resolve)),
+      new Promise((resolve) => mockRedis.close(resolve)),
+    ]);
+  });
+
+  // Instance 1 logs in, adds family members, and sets a PIN for one member
+  const adminJar = new CookieJar();
+  const login1 = await api(url1, adminJar, '/api/admin/login', {
+    method: 'POST',
+    body: { password: '2721' },
+  });
+  assert.equal(login1.res.status, 200);
+
+  const save1 = await api(url1, adminJar, '/api/admin/participants', {
+    method: 'POST',
+    body: { namesText: 'Aarav\nPriya\nRohan' },
+  });
+  assert.equal(save1.res.status, 200);
+  assert.equal(save1.json.status.storageMode, 'redis');
+
+  const pub1 = await api(url1, null, '/api/participants');
+  const alice = pub1.json.participants[0];
+  const setup1 = await api(url1, new CookieJar(), `/api/participants/${alice.id}/setup-pin`, {
+    method: 'POST',
+    body: { pin: '2468', confirmPin: '2468' },
+  });
+  assert.equal(setup1.res.status, 200);
+
+  // Instance 2 (cold/separate serverless container) immediately shares state & secret
+  const adminStatus2 = await api(url2, adminJar, '/api/admin/status');
+  assert.equal(adminStatus2.res.status, 200);
+  assert.equal(adminStatus2.json.storageMode, 'redis');
+  assert.equal(adminStatus2.json.stats.total, 3);
+  assert.equal(adminStatus2.json.stats.pinsSet, 1);
+
+  const unlockJar2 = new CookieJar();
+  const unlock2 = await api(url2, unlockJar2, `/api/participants/${alice.id}/unlock`, {
+    method: 'POST',
+    body: { pin: '2468' },
+  });
+  assert.equal(unlock2.res.status, 200);
+
+  const reveal2 = await api(url2, unlockJar2, '/api/me/reveal', { method: 'POST' });
+  assert.equal(reveal2.res.status, 200);
+  assert.notEqual(reveal2.json.receiverName, alice.name);
 });
