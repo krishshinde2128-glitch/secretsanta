@@ -1,0 +1,14 @@
+{
+  "name": "family-secret-santa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A secure, email-free Family Secret Santa web app with PIN protection, randomized derangements, festive animations, and a spoiler-free organizer dashboard.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

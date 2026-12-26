@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Organizer Dashboard • Family Secret Santa</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <canvas id="snow-canvas" class="snow-canvas" aria-hidden="true"></canvas>
+
+  <div class="string-lights" aria-hidden="true">
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+  </div>
+
+  <div class="app-shell">
+    <header class="top-bar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">🎁</span>
+        <span>Secret Santa Organizer</span>
+      </a>
+      <nav class="top-actions" aria-label="Organizer navigation">
+        <a href="/" class="btn-link btn-ghost-light">← Family Page</a>
+        <button id="snow-toggle" type="button" class="btn-ghost-light">Pause snow</button>
+        <button id="admin-refresh-btn" type="button" class="btn-ghost-light" hidden>Refresh</button>
+        <button id="admin-logout-btn" type="button" class="btn-ghost-light" hidden>Log Out</button>
+      </nav>
+    </header>
+
+    <main id="main-content">
+      <!-- Login Gate -->
+      <section id="login-view" class="card admin-login-card" aria-labelledby="login-title">
+        <div>
+          <h1 id="login-title">Organizer Login</h1>
+          <p class="section-subtitle">
+            Enter your organizer password to manage names, reset forgotten PINs, check progress, or re-randomize pairings.
+          </p>
+        </div>
+
+        <form id="admin-login-form" class="form-stack" novalidate>
+          <div class="pin-group">
+            <label for="admin-password-input" class="field-label">Organizer Password</label>
+            <div class="password-row">
+              <input
+                id="admin-password-input"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                enterkeyhint="done"
+                required
+              >
+              <button
+                id="admin-pw-toggle"
+                type="button"
+                class="btn-secondary btn-sm"
+                aria-pressed="false"
+                aria-label="Show password"
+              >Show</button>
+            </div>
+          </div>
+
+          <div id="login-error" class="callout callout-error" role="alert" aria-live="assertive" hidden></div>
+
+          <button id="login-submit-btn" type="submit" class="btn-primary btn-block">Enter Organizer Dashboard</button>
+        </form>
+      </section>
+
+      <!-- Authenticated Organizer Dashboard -->
+      <div id="dashboard-view" class="form-stack" hidden>
+        <section class="hero" aria-labelledby="dash-title">
+          <span class="hero-eyebrow" aria-hidden="true">🛡️ Spoiler-Free Controls</span>
+          <h1 id="dash-title">Family Control Panel</h1>
+          <p class="hero-subtitle">
+            Manage who is playing, track who has set a PIN and opened their match, reset PINs on request, or shuffle everyone again.
+          </p>
+        </section>
+
+        <!-- Stats -->
+        <section class="stats-grid" aria-label="Round statistics">
+          <div class="stat-card">
+            <span class="stat-label">Family Members</span>
+            <span id="stat-total" class="stat-value">0</span>
+            <span id="stat-ready" class="stat-meta">Add 2+ to start</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">PINs Set</span>
+            <span id="stat-pins" class="stat-value">0</span>
+            <span class="stat-meta">Claimed names</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Matches Seen</span>
+            <span id="stat-revealed" class="stat-value">0</span>
+            <span id="stat-pending" class="stat-meta">0 waiting</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Current Round</span>
+            <span id="stat-round" class="stat-value">#1</span>
+            <span id="stat-randomized-at" class="stat-meta">Not shuffled yet</span>
+          </div>
+        </section>
+
+        <div class="admin-grid">
+          <!-- Manage Family List -->
+          <section class="card" aria-labelledby="list-title">
+            <h2 id="list-title">Manage Family List</h2>
+            <p class="section-subtitle mb-0">
+              Type one name per line. Duplicates are automatically removed, and existing PINs stay intact when you only rename or fix capitalization.
+            </p>
+            <form id="names-form" class="form-stack" novalidate>
+              <div class="pin-group">
+                <label for="names-textarea" class="field-label">Family Members (one name per line)</label>
+                <textarea
+                  id="names-textarea"
+                  name="namesText"
+                  placeholder="Mom&#10;Dad&#10;Priya&#10;Rohan&#10;Grandma"
+                  aria-describedby="names-count-hint"
+                ></textarea>
+                <div class="field-hint-row">
+                  <span id="names-count-hint">0 unique names</span>
+                  <button id="split-commas-btn" type="button" class="btn-secondary btn-sm" hidden>Split by commas</button>
+                </div>
+              </div>
+
+              <div id="names-save-feedback" class="callout callout-error" role="alert" hidden></div>
+
+              <button id="save-names-btn" type="submit" class="btn-primary btn-block">Save &amp; Update List</button>
+            </form>
+          </section>
+
+          <!-- Randomize All -->
+          <section class="card form-stack" aria-labelledby="randomize-title">
+            <div>
+              <h2 id="randomize-title">Randomize Pairings</h2>
+              <p class="section-subtitle">
+                Creates a brand-new random Secret Santa draw where nobody gets themself and no two people get the same recipient.
+              </p>
+            </div>
+            <div class="callout callout-warn">
+              Re-randomizing starts a new round, clears everyone's "Seen" status, and asks people to unlock again. By default, family members keep their existing 4-digit PINs.
+            </div>
+            <button id="open-randomize-btn" type="button" class="btn-gold btn-block">
+              🎲 Randomize All Again
+            </button>
+          </section>
+        </div>
+
+        <!-- Participant Status Table -->
+        <section class="card" aria-labelledby="status-title">
+          <div class="section-header">
+            <div>
+              <h2 id="status-title">Family Progress Tracker</h2>
+              <p class="section-subtitle">
+                Check who has locked in a PIN and who has opened their match.
+              </p>
+            </div>
+          </div>
+
+          <div class="callout callout-info spoiler-banner">
+            🔒 <strong>Spoiler-free view:</strong> Individual pairings stay completely hidden here so your own Secret Santa match is never spoiled!
+          </div>
+
+          <div id="table-empty" class="empty-state" hidden>
+            <span class="empty-icon" aria-hidden="true">📝</span>
+            <h3>No Family Members Yet</h3>
+            <p>Add names in the text box above and click "Save &amp; Update List" to begin.</p>
+          </div>
+
+          <div id="status-table-wrap" tabindex="0" role="region" aria-labelledby="status-caption" class="table-wrapper">
+            <table id="status-table">
+              <caption id="status-caption">Participant PIN and reveal progress for the current Secret Santa round.</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">PIN Status</th>
+                  <th scope="col">Seen Person?</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody id="status-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <p><a href="/">← Back to Family Secret Santa</a></p>
+    </footer>
+  </div>
+
+  <!-- Confirmation Dialog: Randomize All -->
+  <dialog id="randomize-dialog" aria-labelledby="randomize-dialog-title">
+    <div class="dialog-head">
+      <h1 id="randomize-dialog-title">Randomize All Pairings Again?</h1>
+      <button type="button" class="dialog-close-btn" data-close-dialog="randomize-dialog" aria-label="Close dialog">×</button>
+    </div>
+    <form id="randomize-confirm-form" class="dialog-form">
+      <p class="dialog-note mt-0">
+        This will assign brand-new Secret Santa matches to everyone and reset all "Seen" badges. Active phone sessions will be logged out.
+      </p>
+      <label class="checkbox-label" for="reset-pins-checkbox">
+        <input id="reset-pins-checkbox" type="checkbox" name="resetPins">
+        <span>Also reset everyone's PINs</span>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn-secondary" data-close-dialog="randomize-dialog" autofocus>Cancel</button>
+        <button id="confirm-randomize-btn" type="submit" class="btn-primary">Yes, Randomize All</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirmation Dialog: Reset PIN -->
+  <dialog id="reset-pin-dialog" aria-labelledby="reset-pin-dialog-title">
+    <div class="dialog-head">
+      <h1 id="reset-pin-dialog-title">Reset PIN?</h1>
+      <button type="button" class="dialog-close-btn" data-close-dialog="reset-pin-dialog" aria-label="Close dialog">×</button>
+    </div>
+    <form id="reset-pin-confirm-form" class="dialog-form">
+      <p id="reset-pin-dialog-desc" class="dialog-note mt-0"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-secondary" data-close-dialog="reset-pin-dialog" autofocus>Cancel</button>
+        <button id="confirm-reset-pin-btn" type="submit" class="btn-danger">Reset PIN</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Confirmation Dialog: List Edit Reshuffle Warning -->
+  <dialog id="reshuffle-dialog" aria-labelledby="reshuffle-dialog-title">
+    <div class="dialog-head">
+      <h1 id="reshuffle-dialog-title">Re-randomize Everyone?</h1>
+      <button type="button" class="dialog-close-btn" data-close-dialog="reshuffle-dialog" aria-label="Close dialog">×</button>
+    </div>
+    <form id="reshuffle-confirm-form" class="dialog-form">
+      <p id="reshuffle-dialog-desc" class="dialog-note mt-0"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn-secondary" data-close-dialog="reshuffle-dialog" autofocus>Cancel</button>
+        <button id="confirm-reshuffle-btn" type="submit" class="btn-primary">Save &amp; Re-randomize</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" nonce="{{CSP_NONCE}}" src="/admin.js"></script>
+</body>
+</html>

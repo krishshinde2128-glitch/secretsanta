@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Family Secret Santa</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <canvas id="snow-canvas" class="snow-canvas" aria-hidden="true"></canvas>
+  <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+  <div class="string-lights" aria-hidden="true">
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+    <span class="bulb"></span><span class="bulb"></span><span class="bulb"></span>
+  </div>
+
+  <!-- Full-Screen Tap-to-Enter Holiday Splash Screen -->
+  <div
+    id="intro-splash"
+    class="intro-splash"
+    role="region"
+    aria-label="Merry Christmas Family Secret Santa welcome screen"
+  >
+    <canvas id="splash-canvas" class="splash-canvas" aria-hidden="true"></canvas>
+    <div class="splash-overlay-content">
+      <div id="splash-title" class="splash-title" aria-label="Merry Christmas"></div>
+      <p id="splash-subtitle" class="splash-subtitle">Family Secret Santa</p>
+      <button id="enter-site-btn" type="button" class="splash-enter-btn">✦ Tap anywhere to enter ✦</button>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell app-pre-enter" inert>
+    <header class="top-bar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">🎁</span>
+        <span>Family Secret Santa</span>
+      </a>
+      <nav class="top-actions" aria-label="Site controls">
+        <button id="snow-toggle" type="button" class="btn-ghost-light">Pause snow</button>
+        <a href="/admin" class="btn-link btn-ghost-light">Organizer</a>
+      </nav>
+    </header>
+
+    <main id="main-content">
+      <!-- Front Page / Picker View -->
+      <div id="home-view" class="form-stack">
+        <section class="hero" aria-labelledby="hero-title">
+          <span class="hero-eyebrow" aria-hidden="true">✨ No Email Needed • Private &amp; Randomized</span>
+          <h1 id="hero-title" tabindex="-1">Who Will You Gift This Season?</h1>
+          <p class="hero-subtitle">
+            Pick your name, lock it with your own secret 4-digit PIN, and unwrap your Secret Santa match — right from your phone.
+          </p>
+        </section>
+
+        <section class="card steps-card" aria-labelledby="steps-title">
+          <div class="steps-heading">
+            <h2 id="steps-title">How It Works</h2>
+            <span class="rule-chip">Budget: Under ₹500/-</span>
+          </div>
+          <ol class="steps-grid">
+            <li class="step-item">
+              <span class="step-num" aria-hidden="true">1</span>
+              <div class="step-body">
+                <h3>Find Your Name</h3>
+                <p>Scroll or search below and tap your own name from the family list.</p>
+              </div>
+            </li>
+            <li class="step-item">
+              <span class="step-num" aria-hidden="true">2</span>
+              <div class="step-body">
+                <h3>Set Your Secret PIN</h3>
+                <p>Pick a private 4-digit PIN so nobody else can peek at your match.</p>
+              </div>
+            </li>
+            <li class="step-item">
+              <span class="step-num" aria-hidden="true">3</span>
+              <div class="step-body">
+                <h3>Unwrap Your Match</h3>
+                <p>Tap the gift box to reveal who you're buying a gift for, and keep it a secret!</p>
+              </div>
+            </li>
+          </ol>
+          <p class="steps-teaser">
+            <strong>Quick Rule:</strong> Gifts should be under <strong>₹500/-</strong> — please buy something fun and meaningful!
+          </p>
+        </section>
+
+        <section class="card" aria-labelledby="picker-title">
+          <div class="section-header">
+            <div>
+              <h2 id="picker-title">Find Your Name</h2>
+              <p id="round-meta" class="section-subtitle">Loading family list…</p>
+            </div>
+            <search>
+              <form id="search-form" class="search-form" role="search">
+                <label for="name-search" class="field-label">Search family names</label>
+                <input
+                  id="name-search"
+                  name="q"
+                  type="search"
+                  placeholder="Type a name…"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  enterkeyhint="search"
+                >
+              </form>
+            </search>
+          </div>
+
+          <div id="names-status" class="visually-hidden" aria-live="polite"></div>
+          <div id="names-grid" class="names-grid"></div>
+          <div id="names-empty" class="empty-state" hidden>
+            <span class="empty-icon" aria-hidden="true">🎄</span>
+            <h3 id="empty-title">Waiting for the Organizer</h3>
+            <p id="empty-text">The family list isn't ready yet. Check back soon once names are added!</p>
+          </div>
+        </section>
+      </div>
+
+      <!-- Authenticated Private Reveal Stage -->
+      <section id="reveal-view" class="card reveal-stage" aria-labelledby="session-user-name" hidden>
+        <div class="session-bar">
+          <div class="session-who">
+            <span class="avatar-circle" id="session-avatar" aria-hidden="true">S</span>
+            <div>
+              <span class="session-who-label">Signed in privately as</span>
+              <h1 id="session-user-name" class="session-who-name" tabindex="-1">Member</h1>
+            </div>
+          </div>
+          <button id="logout-btn" type="button" class="btn-secondary btn-sm">Lock &amp; Exit</button>
+        </div>
+
+        <!-- Closed Gift Box State -->
+        <div id="gift-closed-panel" class="gift-stage">
+          <h2 id="gift-heading">Your Secret Match Is Inside!</h2>
+          <p id="gift-subtitle" class="gift-stage-subtitle">
+            Make sure nobody is looking over your shoulder, then tap the gift box to unwrap your Secret Santa person.
+          </p>
+
+          <button id="unwrap-btn" type="button" class="gift-button" aria-describedby="gift-subtitle">
+            <span class="gift-aura" aria-hidden="true"></span>
+            <span class="gift-box" aria-hidden="true">
+              <span class="gift-sparkle"></span>
+              <span class="gift-lid">
+                <span class="gift-lid-ribbon"></span>
+                <span class="gift-bow">
+                  <span class="bow-loop bow-loop-left"></span>
+                  <span class="bow-loop bow-loop-right"></span>
+                  <span class="bow-knot"></span>
+                </span>
+              </span>
+              <span class="gift-body">
+                <span class="gift-ribbon-v"></span>
+                <span class="gift-ribbon-h"></span>
+              </span>
+            </span>
+          </button>
+
+          <button id="unwrap-cta-btn" type="button" class="btn-gold">
+            Tap to Unwrap Your Secret Santa
+          </button>
+          <div id="reveal-error" class="callout callout-error" role="alert" hidden></div>
+        </div>
+
+        <!-- Revealed Match State -->
+        <div id="gift-revealed-panel" class="match-stage" hidden>
+          <div class="match-card" aria-live="polite">
+            <span class="match-kicker">🎉 Your Secret Santa Match Is</span>
+            <h2 id="match-name" class="match-name" tabindex="-1">—</h2>
+            <p class="match-note">
+              You are buying a surprise gift for this person. Shhh — keep it secret!
+            </p>
+          </div>
+
+          <aside class="rules-card" aria-labelledby="rules-heading">
+            <h3 id="rules-heading">🎁 Secret Santa Gift Rules</h3>
+            <ul class="rules-list">
+              <li>
+                <span aria-hidden="true">💰</span>
+                <span>Gifts should be <span class="rules-budget">under ₹500/-</span>.</span>
+              </li>
+              <li>
+                <span aria-hidden="true">✨</span>
+                <span>Please buy something <strong>fun and meaningful</strong>!</span>
+              </li>
+              <li>
+                <span aria-hidden="true">🤫</span>
+                <span>Keep your match a secret until the family gift exchange.</span>
+              </li>
+            </ul>
+          </aside>
+
+          <div class="match-actions">
+            <button id="hide-name-btn" type="button" class="btn-secondary">Hide Name</button>
+            <button id="reveal-logout-btn" type="button" class="btn-primary">Lock &amp; Exit</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>Made for family fun • Secured with personal PINs &amp; randomized pairings • <a href="/admin">Organizer Login</a></p>
+    </footer>
+  </div>
+
+  <!-- Native Modal Dialog for PIN Setup / Unlock -->
+  <dialog id="pin-dialog" closedby="any" aria-labelledby="pin-dialog-title">
+    <div class="dialog-head">
+      <h1 id="pin-dialog-title">Set Your Secret PIN</h1>
+      <button id="pin-dialog-close" type="button" class="dialog-close-btn" aria-label="Close dialog">×</button>
+    </div>
+
+    <div id="pin-device-notice" class="callout callout-warn mb-0" hidden></div>
+
+    <form id="pin-form" class="dialog-form" novalidate>
+      <p id="pin-dialog-desc" class="dialog-note"></p>
+
+      <div class="pin-group">
+        <div class="pin-label-row">
+          <label for="pin-input" id="pin-input-label" class="field-label">4-digit PIN</label>
+          <button id="pin-toggle-btn" type="button" class="pin-toggle" aria-pressed="false" aria-label="Show PIN digits">Show</button>
+        </div>
+        <div id="pin-widget" class="pin-widget" data-pin-len="0" data-pin-visible="false">
+          <div id="pin-slots" class="pin-slots" aria-hidden="true">
+            <span class="pin-slot"></span>
+            <span class="pin-slot"></span>
+            <span class="pin-slot"></span>
+            <span class="pin-slot"></span>
+          </div>
+          <input
+            id="pin-input"
+            class="pin-input"
+            name="pin"
+            type="password"
+            inputmode="numeric"
+            pattern="\d{4}"
+            maxlength="4"
+            autocomplete="new-password"
+            enterkeyhint="next"
+            aria-describedby="pin-help pin-error"
+            required
+          >
+        </div>
+        <span id="pin-help" class="pin-hint">Choose 4 numbers only you will remember.</span>
+      </div>
+
+      <div id="confirm-pin-group" class="pin-group">
+        <div class="pin-label-row">
+          <label for="confirm-pin-input" class="field-label">Confirm 4-digit PIN</label>
+          <button id="confirm-pin-toggle-btn" type="button" class="pin-toggle" aria-pressed="false" aria-label="Show confirmation PIN digits">Show</button>
+        </div>
+        <div id="confirm-pin-widget" class="pin-widget" data-pin-len="0" data-pin-visible="false">
+          <div id="confirm-pin-slots" class="pin-slots" aria-hidden="true">
+            <span class="pin-slot"></span>
+            <span class="pin-slot"></span>
+            <span class="pin-slot"></span>
+            <span class="pin-slot"></span>
+          </div>
+          <input
+            id="confirm-pin-input"
+            class="pin-input"
+            name="confirmPin"
+            type="password"
+            inputmode="numeric"
+            pattern="\d{4}"
+            maxlength="4"
+            autocomplete="new-password"
+            enterkeyhint="done"
+            aria-describedby="pin-error"
+          >
+        </div>
+      </div>
+
+      <div id="pin-error" class="callout callout-error" role="alert" aria-live="assertive" hidden></div>
+
+      <p id="forgot-pin-note" class="dialog-note" hidden>
+        Forgot your PIN? Ask the family organizer to reset it from the Organizer page — your Secret Santa match stays the same!
+      </p>
+
+      <div class="dialog-actions">
+        <button id="pin-cancel-btn" type="button" class="btn-secondary">Cancel</button>
+        <button id="pin-submit-btn" type="submit" class="btn-primary">Save PIN &amp; Continue</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" nonce="{{CSP_NONCE}}" src="/app.js"></script>
+</body>
+</html>

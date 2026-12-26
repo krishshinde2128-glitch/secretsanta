@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: family-secret-santa
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node src/server.js
+    envVars:
+      - key: ADMIN_PASSWORD
+        value: "2721"
+      - key: DATA_PATH
+        value: /tmp/secret-santa-store.json
