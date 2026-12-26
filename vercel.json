@@ -1,7 +1,7 @@
 {
   "version": 2,
   "functions": {
-    "api/index.js": {
+    "src/server.js": {
       "includeFiles": "views/**"
     }
   },
@@ -13,11 +13,5 @@
         { "key": "Cross-Origin-Resource-Policy", "value": "same-origin" }
       ]
     }
-  ],
-  "rewrites": [
-    { "source": "/", "destination": "/api/index?__path=/" },
-    { "source": "/admin", "destination": "/api/index?__path=/admin" },
-    { "source": "/admin/", "destination": "/api/index?__path=/admin" },
-    { "source": "/api/(.*)", "destination": "/api/index?__path=/api/$1" }
   ]
 }

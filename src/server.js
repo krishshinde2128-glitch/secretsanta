@@ -232,6 +232,14 @@ function checkSameOriginForMutation(req) {
   }
 }
 
+function loadTemplate(primaryPath, fallbackRelPath) {
+  if (fs.existsSync(primaryPath)) {
+    return fs.readFileSync(primaryPath, 'utf8');
+  }
+  const cwdPath = path.join(process.cwd(), fallbackRelPath);
+  return fs.readFileSync(cwdPath, 'utf8');
+}
+
 export function createApp({
   dataPath = resolveDefaultDataPath(),
   adminPassword = process.env.ADMIN_PASSWORD || '2721',
@@ -244,8 +252,8 @@ export function createApp({
   const rateLimiter = createRateLimiter();
 
   const htmlTemplates = new Map([
-    ['/', fs.readFileSync(DEFAULT_INDEX_TEMPLATE, 'utf8')],
-    ['/admin', fs.readFileSync(DEFAULT_ADMIN_TEMPLATE, 'utf8')],
+    ['/', loadTemplate(DEFAULT_INDEX_TEMPLATE, 'views/index.html')],
+    ['/admin', loadTemplate(DEFAULT_ADMIN_TEMPLATE, 'views/admin.html')],
   ]);
 
   async function getVerifiedParticipantSession(req) {
@@ -804,4 +812,13 @@ if (isMain) {
     }
     console.log(`   Organizer: http://localhost:${port}/admin\n`);
   });
+}
+
+let defaultApp = null;
+
+export default async function handler(req, res) {
+  if (!defaultApp) {
+    defaultApp = createApp();
+  }
+  return defaultApp.handleRequest(req, res);
 }

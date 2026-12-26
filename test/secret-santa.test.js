@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { assertValidDerangement, generateDerangement } from '../src/derangement.js';
-import { createApp } from '../src/server.js';
+import defaultHandler, { createApp } from '../src/server.js';
 
 function createTempDataPath() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secret-santa-test-'));
@@ -336,6 +336,7 @@ function createMockRes() {
 }
 
 test('Vercel rewrite paths, pre-parsed req.body, x-forwarded-proto cookies, and x-forwarded-host work', async (t) => {
+  assert.equal(typeof defaultHandler, 'function', 'src/server.js must export a default handler function for Vercel');
   const { dir, dataPath } = createTempDataPath();
   const { handleRequest } = createApp({ dataPath, adminPassword: '2721', isVercel: true });
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

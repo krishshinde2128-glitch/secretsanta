@@ -47,7 +47,7 @@ The terminal will print both:
 
 ### Deploy on Vercel (Recommended)
 
-This app includes `api/index.js` and `vercel.json` ready for zero-config Vercel deployments.
+This app includes `src/server.js` (with a default serverless handler export) and `vercel.json` ready for zero-config Vercel deployments.
 
 1. Import your GitHub repository into **Vercel** and deploy.
 2. **Connect free persistent storage (important!):**
