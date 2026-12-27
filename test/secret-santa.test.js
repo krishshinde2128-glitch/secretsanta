@@ -506,6 +506,20 @@ test('Private Vercel Blob store shares state across instances and retries ETag p
   let injectedConflict = true;
 
   const mockBlobClient = {
+    async head(pathname) {
+      const entry = blobs.get(pathname);
+      if (!entry) {
+        const err = new Error('Blob not found');
+        err.name = 'BlobNotFoundError';
+        throw err;
+      }
+      // head() returns the authoritative raw strong ETag
+      return {
+        pathname,
+        etag: entry.etag,
+        contentType: 'application/json',
+      };
+    },
     async get(pathname, options) {
       assert.equal(options?.access, 'private');
       assert.equal(options?.useCache, false);
@@ -521,7 +535,8 @@ test('Private Vercel Blob store shares state across instances and retries ETag p
         }),
         blob: {
           pathname,
-          etag: entry.etag,
+          // Simulate Vercel edge gzip returning a weak ETag on >1KB JSON responses
+          etag: `W/${entry.etag}`,
           contentType: 'application/json',
         },
       };
@@ -532,6 +547,12 @@ test('Private Vercel Blob store shares state across instances and retries ETag p
       const existing = blobs.get(pathname);
       if (options?.allowOverwrite === false && existing) {
         const err = new Error('This blob already exists');
+        err.name = 'BlobPreconditionFailedError';
+        throw err;
+      }
+      // Strictly reject weak ETags to reproduce Vercel Blob's real precondition behavior
+      if (options?.ifMatch && String(options.ifMatch).startsWith('W/')) {
+        const err = new Error('Vercel Blob: Precondition failed: ETag mismatch.');
         err.name = 'BlobPreconditionFailedError';
         throw err;
       }

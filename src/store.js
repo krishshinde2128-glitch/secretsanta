@@ -138,8 +138,31 @@ export function createStore(optionsOrPath = {}) {
     return blobModulePromise;
   }
 
-  async function readBlobState() {
+  function normalizeEtag(etag) {
+    if (!etag || typeof etag !== 'string') return null;
+    const trimmed = etag.trim();
+    return trimmed.startsWith('W/') ? trimmed.slice(2).trim() : trimmed;
+  }
+
+  async function readBlobState({ forMutation = false } = {}) {
     const blob = await getBlobClient();
+    let headEtag = null;
+
+    if (forMutation && typeof blob.head === 'function') {
+      try {
+        const meta = await blob.head(BLOB_PATHNAME);
+        headEtag = meta?.etag ?? null;
+      } catch (err) {
+        if (
+          err?.name !== 'BlobNotFoundError' &&
+          err?.status !== 404 &&
+          !/not found/i.test(String(err?.message || ''))
+        ) {
+          throw err;
+        }
+      }
+    }
+
     const result = await blob.get(BLOB_PATHNAME, { access: 'private', useCache: false });
     if (!result) {
       const fresh = createEmptyState();
@@ -153,12 +176,19 @@ export function createStore(optionsOrPath = {}) {
         return { state: fresh, etag: uploaded?.etag ?? null };
       } catch (err) {
         if (isPreconditionError(err) || isBlobAlreadyExistsError(err)) {
+          const retryMeta =
+            forMutation && typeof blob.head === 'function'
+              ? await blob.head(BLOB_PATHNAME).catch(() => null)
+              : null;
           const retry = await blob.get(BLOB_PATHNAME, { access: 'private', useCache: false });
           if (retry) {
             const text = await new Response(retry.stream).text();
             const parsed = JSON.parse(text);
             const { state } = normalizeStateObject(parsed);
-            return { state, etag: retry.blob?.etag ?? null };
+            return {
+              state,
+              etag: retryMeta?.etag ?? normalizeEtag(retry.blob?.etag),
+            };
           }
         }
         throw err;
@@ -168,7 +198,7 @@ export function createStore(optionsOrPath = {}) {
     const text = await new Response(result.stream).text();
     const parsed = JSON.parse(text);
     const { state, changed } = normalizeStateObject(parsed);
-    let etag = result.blob?.etag ?? null;
+    let etag = headEtag ?? normalizeEtag(result.blob?.etag);
     if (changed) {
       try {
         const updated = await blob.put(BLOB_PATHNAME, JSON.stringify(state), {
@@ -189,7 +219,7 @@ export function createStore(optionsOrPath = {}) {
   async function withBlobMutation(fn) {
     const blob = await getBlobClient();
     for (let attempt = 0; attempt < BLOB_MAX_RETRIES; attempt += 1) {
-      const { state, etag } = await readBlobState();
+      const { state, etag } = await readBlobState({ forMutation: true });
       const { result, dirty } = await fn(state);
       if (!dirty) {
         return result;
@@ -207,6 +237,11 @@ export function createStore(optionsOrPath = {}) {
         if (isPreconditionError(err) && attempt < BLOB_MAX_RETRIES - 1) {
           await sleep(40 + Math.floor(Math.random() * 80));
           continue;
+        }
+        if (isPreconditionError(err)) {
+          throw Object.assign(new Error('Database is busy. Please try again in a moment.'), {
+            statusCode: 503,
+          });
         }
         throw err;
       }
