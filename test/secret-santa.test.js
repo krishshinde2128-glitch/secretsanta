@@ -499,3 +499,112 @@ test('Upstash Redis REST backend shares state across independent serverless inst
   assert.equal(reveal2.res.status, 200);
   assert.notEqual(reveal2.json.receiverName, alice.name);
 });
+
+test('Private Vercel Blob store shares state across instances and retries ETag precondition conflicts', async (t) => {
+  const blobs = new Map();
+  let version = 0;
+  let injectedConflict = true;
+
+  const mockBlobClient = {
+    async get(pathname, options) {
+      assert.equal(options?.access, 'private');
+      assert.equal(options?.useCache, false);
+      const entry = blobs.get(pathname);
+      if (!entry) return null;
+      return {
+        statusCode: 200,
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(entry.content));
+            controller.close();
+          },
+        }),
+        blob: {
+          pathname,
+          etag: entry.etag,
+          contentType: 'application/json',
+        },
+      };
+    },
+    async put(pathname, body, options) {
+      assert.equal(options?.access, 'private');
+      assert.equal(options?.addRandomSuffix, false);
+      const existing = blobs.get(pathname);
+      if (options?.allowOverwrite === false && existing) {
+        const err = new Error('This blob already exists');
+        err.name = 'BlobPreconditionFailedError';
+        throw err;
+      }
+      if (options?.ifMatch && existing && options.ifMatch !== existing.etag) {
+        const err = new Error('Precondition failed: ETag mismatch');
+        err.name = 'BlobPreconditionFailedError';
+        throw err;
+      }
+      // Simulate one concurrent writer racing right before the first participant mutation
+      if (injectedConflict && existing && String(body).includes('Priya')) {
+        injectedConflict = false;
+        const err = new Error('Precondition failed: ETag mismatch');
+        err.name = 'BlobPreconditionFailedError';
+        throw err;
+      }
+      version += 1;
+      const etag = `"etag-v${version}"`;
+      blobs.set(pathname, { content: String(body), etag });
+      return { pathname, etag };
+    },
+  };
+
+  const app1 = createApp({ blobClient: mockBlobClient, adminPassword: '2721' });
+  const app2 = createApp({ blobClient: mockBlobClient, adminPassword: '2721' });
+  await new Promise((resolve) => app1.server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => app2.server.listen(0, '127.0.0.1', resolve));
+  const url1 = `http://127.0.0.1:${app1.server.address().port}`;
+  const url2 = `http://127.0.0.1:${app2.server.address().port}`;
+
+  t.after(async () => {
+    await Promise.all([
+      new Promise((resolve) => app1.server.close(resolve)),
+      new Promise((resolve) => app2.server.close(resolve)),
+    ]);
+  });
+
+  // Instance 1 logs in and saves names (triggers 1 simulated ETag conflict & verifies automatic retry)
+  const adminJar = new CookieJar();
+  const login1 = await api(url1, adminJar, '/api/admin/login', {
+    method: 'POST',
+    body: { password: '2721' },
+  });
+  assert.equal(login1.res.status, 200);
+
+  const save1 = await api(url1, adminJar, '/api/admin/participants', {
+    method: 'POST',
+    body: { namesText: 'Aarav\nPriya\nRohan' },
+  });
+  assert.equal(save1.res.status, 200);
+  assert.equal(save1.json.status.storageMode, 'blob');
+  assert.equal(save1.json.status.stats.total, 3);
+  assert.equal(injectedConflict, false, 'Simulated ETag conflict should have been hit and retried');
+
+  // Instance 2 immediately sees the exact same family list and lets a member set PIN + reveal
+  const pub2 = await api(url2, null, '/api/participants');
+  assert.equal(pub2.res.status, 200);
+  assert.equal(pub2.json.participants.length, 3);
+
+  const member = pub2.json.participants[1];
+  const memberJar = new CookieJar();
+  const setup2 = await api(url2, memberJar, `/api/participants/${member.id}/setup-pin`, {
+    method: 'POST',
+    body: { pin: '1357', confirmPin: '1357' },
+  });
+  assert.equal(setup2.res.status, 200);
+
+  const reveal1 = await api(url1, memberJar, '/api/me/reveal', { method: 'POST' });
+  assert.equal(reveal1.res.status, 200);
+  assert.notEqual(reveal1.json.receiverName, member.name);
+
+  const status2 = await api(url2, adminJar, '/api/admin/status');
+  assert.equal(status2.res.status, 200);
+  assert.equal(status2.json.storageMode, 'blob');
+  assert.equal(status2.json.stats.pinsSet, 1);
+  assert.equal(status2.json.stats.revealed, 1);
+});

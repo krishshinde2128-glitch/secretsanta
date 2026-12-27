@@ -246,9 +246,10 @@ export function createApp({
   publicDir = DEFAULT_PUBLIC_DIR,
   redisUrl,
   redisToken,
+  blobClient,
   isVercel,
 } = {}) {
-  const store = createStore({ filePath: dataPath, redisUrl, redisToken, isVercel });
+  const store = createStore({ filePath: dataPath, redisUrl, redisToken, blobClient, isVercel });
   const rateLimiter = createRateLimiter();
 
   const htmlTemplates = new Map([

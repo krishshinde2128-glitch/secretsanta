@@ -125,6 +125,11 @@ function renderDashboard(status) {
       storageBanner.textContent =
         'Temporary storage mode on Vercel: Connect a free Upstash Redis database in Vercel → Storage and redeploy so family names, PINs, and matches stay saved permanently across all phones.';
       storageBanner.hidden = false;
+    } else if (status.storageMode === 'blob') {
+      storageBanner.className = 'callout callout-success';
+      storageBanner.textContent =
+        '☁️ Cloud Storage Connected (Vercel Blob Private Store) — all family phones share this live database.';
+      storageBanner.hidden = false;
     } else if (status.storageMode === 'redis') {
       storageBanner.className = 'callout callout-success';
       storageBanner.textContent =

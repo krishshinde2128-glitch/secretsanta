@@ -12,6 +12,22 @@ const REDIS_LOCK_TTL_MS = 5000;
 const REDIS_LOCK_TIMEOUT_MS = 3000;
 const REDIS_LOCK_RETRY_MS = 45;
 
+const BLOB_PATHNAME = 'secret-santa/state.json';
+const BLOB_MAX_RETRIES = 6;
+
+function isPreconditionError(err) {
+  if (!err) return false;
+  if (err.name === 'BlobPreconditionFailedError' || err.code === 'precondition_failed') {
+    return true;
+  }
+  return /precondition|etag|if-match|already exists/i.test(String(err.message || ''));
+}
+
+function isBlobAlreadyExistsError(err) {
+  if (!err) return false;
+  return /already exists|conflict/i.test(String(err.message || ''));
+}
+
 function createEmptyState() {
   return {
     version: 1,
@@ -97,16 +113,108 @@ export function createStore(optionsOrPath = {}) {
     ''
   ).trim();
   const isVercel = opts.isVercel ?? Boolean(process.env.VERCEL);
+  const injectedBlobClient = opts.blobClient || null;
+  const hasBlobEnv = Boolean(
+    (process.env.BLOB_READ_WRITE_TOKEN || '').trim() || (process.env.BLOB_STORE_ID || '').trim()
+  );
 
   const useRedis = Boolean(redisUrl && redisToken);
-  const storageMode = useRedis ? 'redis' : isVercel ? 'ephemeral' : 'file';
+  const useBlob = !useRedis && Boolean(injectedBlobClient || hasBlobEnv);
+  const storageMode = useRedis ? 'redis' : useBlob ? 'blob' : isVercel ? 'ephemeral' : 'file';
   const filePath =
     opts.filePath ||
     (isVercel ? '/tmp/secret-santa-store.json' : path.resolve('data/store.json'));
   const dir = path.dirname(filePath);
 
+  let blobModulePromise = null;
   let fileState = null;
   let localLock = Promise.resolve();
+
+  async function getBlobClient() {
+    if (injectedBlobClient) return injectedBlobClient;
+    if (!blobModulePromise) {
+      blobModulePromise = import('@vercel/blob');
+    }
+    return blobModulePromise;
+  }
+
+  async function readBlobState() {
+    const blob = await getBlobClient();
+    const result = await blob.get(BLOB_PATHNAME, { access: 'private', useCache: false });
+    if (!result) {
+      const fresh = createEmptyState();
+      try {
+        const uploaded = await blob.put(BLOB_PATHNAME, JSON.stringify(fresh), {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: false,
+          contentType: 'application/json',
+        });
+        return { state: fresh, etag: uploaded?.etag ?? null };
+      } catch (err) {
+        if (isPreconditionError(err) || isBlobAlreadyExistsError(err)) {
+          const retry = await blob.get(BLOB_PATHNAME, { access: 'private', useCache: false });
+          if (retry) {
+            const text = await new Response(retry.stream).text();
+            const parsed = JSON.parse(text);
+            const { state } = normalizeStateObject(parsed);
+            return { state, etag: retry.blob?.etag ?? null };
+          }
+        }
+        throw err;
+      }
+    }
+
+    const text = await new Response(result.stream).text();
+    const parsed = JSON.parse(text);
+    const { state, changed } = normalizeStateObject(parsed);
+    let etag = result.blob?.etag ?? null;
+    if (changed) {
+      try {
+        const updated = await blob.put(BLOB_PATHNAME, JSON.stringify(state), {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: true,
+          contentType: 'application/json',
+          ...(etag ? { ifMatch: etag } : {}),
+        });
+        etag = updated?.etag ?? etag;
+      } catch {
+        // Another instance updated concurrently; next read/mutation will pick it up
+      }
+    }
+    return { state, etag };
+  }
+
+  async function withBlobMutation(fn) {
+    const blob = await getBlobClient();
+    for (let attempt = 0; attempt < BLOB_MAX_RETRIES; attempt += 1) {
+      const { state, etag } = await readBlobState();
+      const { result, dirty } = await fn(state);
+      if (!dirty) {
+        return result;
+      }
+      try {
+        await blob.put(BLOB_PATHNAME, JSON.stringify(state), {
+          access: 'private',
+          addRandomSuffix: false,
+          allowOverwrite: true,
+          contentType: 'application/json',
+          ...(etag ? { ifMatch: etag } : {}),
+        });
+        return result;
+      } catch (err) {
+        if (isPreconditionError(err) && attempt < BLOB_MAX_RETRIES - 1) {
+          await sleep(40 + Math.floor(Math.random() * 80));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw Object.assign(new Error('Database is busy. Please try again in a moment.'), {
+      statusCode: 503,
+    });
+  }
 
   function persistFile(nextState) {
     fs.mkdirSync(dir, { recursive: true });
@@ -189,6 +297,10 @@ export function createStore(optionsOrPath = {}) {
       const state = await loadRedisState();
       return fn(state);
     }
+    if (useBlob) {
+      const { state } = await readBlobState();
+      return fn(state);
+    }
     const state = await ensureFileLoaded();
     return fn(state);
   }
@@ -235,6 +347,10 @@ export function createStore(optionsOrPath = {}) {
           // Lock auto-expires via PX TTL
         }
       }
+    }
+
+    if (useBlob) {
+      return withBlobMutation(fn);
     }
 
     const run = localLock.then(async () => {

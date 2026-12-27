@@ -10,5 +10,8 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@vercel/blob": "^3.0.1"
   }
 }

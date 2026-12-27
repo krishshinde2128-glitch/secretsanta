@@ -50,13 +50,13 @@ The terminal will print both:
 This app includes `src/server.js` (with a default serverless handler export) and `vercel.json` ready for zero-config Vercel deployments.
 
 1. Import your GitHub repository into **Vercel** and deploy.
-2. **Connect free persistent storage (important!):**
-   - Open your project in Vercel → **Storage** → **Create Database** → choose **Upstash Redis** (free tier).
-   - Connect it to your project (this automatically sets `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`).
-   - **Redeploy** once so all family phones share the exact same permanent database.
+2. **Persistent shared cloud storage:**
+   - **Vercel Blob (private store, built-in):** Connect a private Blob store in **Vercel → Storage** (sets `BLOB_READ_WRITE_TOKEN` / `BLOB_STORE_ID` automatically) — the app uses ETag Compare-And-Swap (`ifMatch`) with `useCache: false` so every family phone always reads and updates the exact same saved list.
+   - **Upstash Redis (optional alternative):** Connect Upstash Redis in **Vercel → Storage** (sets `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`). If both are set, Upstash Redis takes priority.
+   - **Redeploy** once after connecting storage.
 3. *(Optional)* Override `ADMIN_PASSWORD` in **Settings → Environment Variables** (defaults to `2721`).
 
-*(Without Redis connected, Vercel falls back to temporary `/tmp` storage and displays a reminder banner on `/admin`.)*
+*(Without Blob or Redis connected, Vercel falls back to temporary `/tmp` storage and displays a reminder banner on `/admin`.)*
 
 ### Docker / Render
 
